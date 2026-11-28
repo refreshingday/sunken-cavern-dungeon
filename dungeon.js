@@ -1087,8 +1087,7 @@ const gradePass = new ShaderPass({   // lens + grade: chromatic fringe, unsharp 
     float h21(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
     void main(){
       vec2 q = vUv - .5; float r2 = dot(q, q);
-      vec2 o = q * r2 * 0.009 * ca;                                                            // fringe grows with the square of the distance from centre
-      vec3 c = vec3(texture2D(tDiffuse, vUv + o).r, texture2D(tDiffuse, vUv).g, texture2D(tDiffuse, vUv - o).b);
+      vec3 c = texture2D(tDiffuse, vUv).rgb;                                                   // no chromatic fringe: it smeared blue/orange along every stone edge
       vec2 px = 1.0 / res;                                                                     // unsharp mask: crisper stone joints and painted edges
       vec3 bl = ( texture2D(tDiffuse, vUv + vec2(px.x, 0.)).rgb + texture2D(tDiffuse, vUv - vec2(px.x, 0.)).rgb + texture2D(tDiffuse, vUv + vec2(0., px.y)).rgb + texture2D(tDiffuse, vUv - vec2(0., px.y)).rgb ) * .25;
       c += clamp(c - bl, -.12, .12) * sharp * 2.0;
