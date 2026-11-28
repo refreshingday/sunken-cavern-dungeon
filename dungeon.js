@@ -1054,11 +1054,12 @@ nTarget.depthTexture.type = THREE.UnsignedIntType;
 const normalMat = new THREE.MeshNormalMaterial({ side: THREE.DoubleSide });
 // ground-truth ambient occlusion: grounds every prop, darkens the creases between terraces and under bridges
 const gtao = new GTAOPass(scene, camera, innerWidth, innerHeight, { depthTexture: nTarget.depthTexture, normalTexture: nTarget.texture });
-gtao.updateGtaoMaterial({ radius: 2.6, distanceExponent: 1.6, thickness: 2.0, distanceFallOff: 0.8, scale: 2.2, samples: 10, screenSpaceRadius: false });
+gtao.updateGtaoMaterial({ radius: 4.0, distanceExponent: 1.2, thickness: 2.6, distanceFallOff: 1.0, scale: 2.0, samples: 10, screenSpaceRadius: false });
 gtao.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 6, rings: 2, samples: 10 });
 gtao.blendIntensity = 1.0;      // heavy contact shadow in every crease, corner and under every overhang
-// GTAO is physically mild; push its curve (ao^2.6) so creases really sink, but floor it at 0.22 so no face goes black
-gtao.blendMaterial.fragmentShader = gtao.blendMaterial.fragmentShader.replace('vec4 texel = texture2D( tDiffuse, vUv );', 'vec4 texel = texture2D( tDiffuse, vUv ); texel.rgb = max(pow(clamp(texel.rgb, 0.0, 1.0), vec3(2.6)), vec3(0.22));');
+// GTAO is physically mild: double how much light it takes away (a linear gain keeps the falloff long and soft, unlike a power curve),
+// floored at 0.2 so no face goes black
+gtao.blendMaterial.fragmentShader = gtao.blendMaterial.fragmentShader.replace('vec4 texel = texture2D( tDiffuse, vUv );', 'vec4 texel = texture2D( tDiffuse, vUv ); texel.rgb = max(1.0 - (1.0 - clamp(texel.rgb, 0.0, 1.0)) * 2.1, vec3(0.2));');
 gtao.blendMaterial.needsUpdate = true;
 composer.addPass(gtao);
 const inkPass = new ShaderPass({
