@@ -1010,9 +1010,10 @@ scene.add(motes);
 
 // ======================= player (placeholder box) =======================
 const player = new THREE.Group(); scene.add(player);
-const body = mesh(new THREE.BoxGeometry(1, 1.8, 1), flat(0xf2b84a, { emissive: 0x3a2400 }), 0, 0.9, 0, { parent: player });
+const body = mesh(new THREE.BoxGeometry(1, 1.8, 1), flat(0xf2b84a, { emissive: 0x1e1400 }), 0, 0.9, 0, { parent: player });
 mesh(new THREE.BoxGeometry(0.4, 0.4, 0.5), flat(0xd4482a), 0, 1.3, -0.7, { parent: player });
-const plLight = new THREE.PointLight(0xffe0a0, 6, 12, 1.8); plLight.position.set(0, 3, 0); player.add(plLight);
+// carry light hangs well above the head: close over the box it blew the top face out into a bloom glow (same pool on the floor: brighter, farther)
+const plLight = new THREE.PointLight(0xffe0a0, 15, 16, 1.8); plLight.position.set(0, 5.2, 0); player.add(plLight);
 const SPAWN = [0, 6, 37];
 player.position.set(...SPAWN);
 const cam = { yaw: 0, pitch: 0.34, dist: 11, free: null };
