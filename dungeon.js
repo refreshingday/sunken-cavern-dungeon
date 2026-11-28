@@ -1054,13 +1054,13 @@ nTarget.depthTexture.type = THREE.UnsignedIntType;
 const normalMat = new THREE.MeshNormalMaterial({ side: THREE.DoubleSide });
 // ground-truth ambient occlusion: grounds every prop, darkens the creases between terraces and under bridges
 const gtao = new GTAOPass(scene, camera, innerWidth, innerHeight, { depthTexture: nTarget.depthTexture, normalTexture: nTarget.texture });
-gtao.updateGtaoMaterial({ radius: 4.0, distanceExponent: 1.2, thickness: 2.6, distanceFallOff: 1.0, scale: 2.0, samples: 10, screenSpaceRadius: false });
-gtao.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 6, rings: 2, samples: 10 });
+gtao.updateGtaoMaterial({ radius: 4.5, distanceExponent: 1.35, thickness: 0.9, distanceFallOff: 1.0, scale: 1.5, samples: 24, screenSpaceRadius: false });
+gtao.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 7.5, rings: 2, samples: 17 });
 gtao.blendIntensity = 1.0;      // heavy contact shadow in every crease, corner and under every overhang
 // GTAO is physically mild: double how much light it takes away (a linear gain keeps the falloff long and soft, unlike a power curve),
 // floored at 0.2 so no face goes black
-gtao.blendMaterial.uniforms.aoGain = { value: 2.1 };
-gtao.blendMaterial.uniforms.aoFloor = { value: 0.2 };
+gtao.blendMaterial.uniforms.aoGain = { value: 1.9 };
+gtao.blendMaterial.uniforms.aoFloor = { value: 0.51 };
 gtao.blendMaterial.fragmentShader = 'uniform float aoGain, aoFloor;\n' + gtao.blendMaterial.fragmentShader.replace('vec4 texel = texture2D( tDiffuse, vUv );', 'vec4 texel = texture2D( tDiffuse, vUv ); texel.rgb = max(1.0 - (1.0 - clamp(texel.rgb, 0.0, 1.0)) * aoGain, vec3(aoFloor));');
 gtao.blendMaterial.needsUpdate = true;
 composer.addPass(gtao);
@@ -1140,17 +1140,17 @@ let drag = false;
 // ---- AO tuning panel (toggle with P) ----
 const AO_PARAMS = [
   // [label, initial, min, max, step, apply]
-  ['Radius', 4.0, 0.5, 12, 0.1, v => gtao.updateGtaoMaterial({ radius: v })],
-  ['Distance exponent', 1.2, 0.5, 4, 0.05, v => gtao.updateGtaoMaterial({ distanceExponent: v })],
-  ['Thickness', 2.6, 0.2, 10, 0.1, v => gtao.updateGtaoMaterial({ thickness: v })],
+  ['Radius', 4.5, 0.5, 12, 0.1, v => gtao.updateGtaoMaterial({ radius: v })],
+  ['Distance exponent', 1.35, 0.5, 4, 0.05, v => gtao.updateGtaoMaterial({ distanceExponent: v })],
+  ['Thickness', 0.9, 0.2, 10, 0.1, v => gtao.updateGtaoMaterial({ thickness: v })],
   ['Distance falloff', 1.0, 0, 1, 0.01, v => gtao.updateGtaoMaterial({ distanceFallOff: v })],
-  ['Scale', 2.0, 0.2, 4, 0.05, v => gtao.updateGtaoMaterial({ scale: v })],
-  ['Samples', 10, 2, 32, 1, v => gtao.updateGtaoMaterial({ samples: v })],
-  ['Strength (gain)', 2.1, 0.5, 5, 0.05, v => gtao.blendMaterial.uniforms.aoGain.value = v],
-  ['Darkest (floor)', 0.2, 0, 1, 0.01, v => gtao.blendMaterial.uniforms.aoFloor.value = v],
+  ['Scale', 1.5, 0.2, 4, 0.05, v => gtao.updateGtaoMaterial({ scale: v })],
+  ['Samples', 24, 2, 32, 1, v => gtao.updateGtaoMaterial({ samples: v })],
+  ['Strength (gain)', 1.9, 0.5, 5, 0.05, v => gtao.blendMaterial.uniforms.aoGain.value = v],
+  ['Darkest (floor)', 0.51, 0, 1, 0.01, v => gtao.blendMaterial.uniforms.aoFloor.value = v],
   ['Blend intensity', 1.0, 0, 1, 0.01, v => gtao.blendIntensity = v],
-  ['Denoise radius', 6, 0, 16, 0.5, v => gtao.updatePdMaterial({ radius: v })],
-  ['Denoise samples', 10, 2, 32, 1, v => gtao.updatePdMaterial({ samples: v })],
+  ['Denoise radius', 7.5, 0, 16, 0.5, v => gtao.updatePdMaterial({ radius: v })],
+  ['Denoise samples', 17, 2, 32, 1, v => gtao.updatePdMaterial({ samples: v })],
 ];
 const aoPanel = document.createElement('div');
 aoPanel.style.cssText = 'position:fixed;right:10px;top:8px;width:250px;padding:8px 10px;background:rgba(6,10,24,.82);border:1px solid #2a3d66;border-radius:6px;color:#bcd;font:11px monospace;z-index:10;user-select:none';
