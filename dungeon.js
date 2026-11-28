@@ -1059,7 +1059,9 @@ gtao.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 6, rings
 gtao.blendIntensity = 1.0;      // heavy contact shadow in every crease, corner and under every overhang
 // GTAO is physically mild: double how much light it takes away (a linear gain keeps the falloff long and soft, unlike a power curve),
 // floored at 0.2 so no face goes black
-gtao.blendMaterial.fragmentShader = gtao.blendMaterial.fragmentShader.replace('vec4 texel = texture2D( tDiffuse, vUv );', 'vec4 texel = texture2D( tDiffuse, vUv ); texel.rgb = max(1.0 - (1.0 - clamp(texel.rgb, 0.0, 1.0)) * 2.1, vec3(0.2));');
+gtao.blendMaterial.uniforms.aoGain = { value: 2.1 };
+gtao.blendMaterial.uniforms.aoFloor = { value: 0.2 };
+gtao.blendMaterial.fragmentShader = 'uniform float aoGain, aoFloor;\n' + gtao.blendMaterial.fragmentShader.replace('vec4 texel = texture2D( tDiffuse, vUv );', 'vec4 texel = texture2D( tDiffuse, vUv ); texel.rgb = max(1.0 - (1.0 - clamp(texel.rgb, 0.0, 1.0)) * aoGain, vec3(aoFloor));');
 gtao.blendMaterial.needsUpdate = true;
 composer.addPass(gtao);
 const inkPass = new ShaderPass({
@@ -1130,11 +1132,48 @@ function renderAll() {
 // ======================= input =======================
 const keys = {}; let flying = false;
 const hud = document.getElementById('hud');
-const setHud = () => hud.textContent = (flying ? '[FLY] ' : '[WALK] ') + 'WASD move · Shift run · F fly · Space up / C down · O outlines ' + (outlines ? 'ON' : 'off') + ' · G ambient occlusion ' + (aoOn ? 'ON' : 'off') + ' · drag orbit · wheel zoom';
+const setHud = () => hud.textContent = (flying ? '[FLY] ' : '[WALK] ') + 'WASD move · Shift run · F fly · Space up / C down · O outlines ' + (outlines ? 'ON' : 'off') + ' · G ambient occlusion ' + (aoOn ? 'ON' : 'off') + ' · P AO panel · drag orbit · wheel zoom';
 setHud();
 addEventListener('keydown', e => { keys[e.code] = true; if (e.repeat) return; if (e.code === 'KeyF') { flying = !flying; setHud(); } if (e.code === 'KeyO') { outlines = !outlines; setHud(); } if (e.code === 'KeyG') { aoOn = !aoOn; setHud(); } if (e.code === 'Space') e.preventDefault(); });
 addEventListener('keyup', e => keys[e.code] = false);
 let drag = false;
+// ---- AO tuning panel (toggle with P) ----
+const AO_PARAMS = [
+  // [label, initial, min, max, step, apply]
+  ['Radius', 4.0, 0.5, 12, 0.1, v => gtao.updateGtaoMaterial({ radius: v })],
+  ['Distance exponent', 1.2, 0.5, 4, 0.05, v => gtao.updateGtaoMaterial({ distanceExponent: v })],
+  ['Thickness', 2.6, 0.2, 10, 0.1, v => gtao.updateGtaoMaterial({ thickness: v })],
+  ['Distance falloff', 1.0, 0, 1, 0.01, v => gtao.updateGtaoMaterial({ distanceFallOff: v })],
+  ['Scale', 2.0, 0.2, 4, 0.05, v => gtao.updateGtaoMaterial({ scale: v })],
+  ['Samples', 10, 2, 32, 1, v => gtao.updateGtaoMaterial({ samples: v })],
+  ['Strength (gain)', 2.1, 0.5, 5, 0.05, v => gtao.blendMaterial.uniforms.aoGain.value = v],
+  ['Darkest (floor)', 0.2, 0, 1, 0.01, v => gtao.blendMaterial.uniforms.aoFloor.value = v],
+  ['Blend intensity', 1.0, 0, 1, 0.01, v => gtao.blendIntensity = v],
+  ['Denoise radius', 6, 0, 16, 0.5, v => gtao.updatePdMaterial({ radius: v })],
+  ['Denoise samples', 10, 2, 32, 1, v => gtao.updatePdMaterial({ samples: v })],
+];
+const aoPanel = document.createElement('div');
+aoPanel.style.cssText = 'position:fixed;right:10px;top:8px;width:250px;padding:8px 10px;background:rgba(6,10,24,.82);border:1px solid #2a3d66;border-radius:6px;color:#bcd;font:11px monospace;z-index:10;user-select:none';
+aoPanel.innerHTML = '<div style="display:flex;justify-content:space-between;margin-bottom:4px;color:#9cf"><b>Ambient occlusion</b><span style="opacity:.6">P hide</span></div>';
+const aoInputs = [];
+for (const [label, init, min, max, step, apply] of AO_PARAMS) {
+  const row = document.createElement('label');
+  row.style.cssText = 'display:block;margin:3px 0';
+  row.innerHTML = `<div style="display:flex;justify-content:space-between"><span>${label}</span><span class="v"></span></div><input type="range" min="${min}" max="${max}" step="${step}" value="${init}" style="width:100%;margin:0">`;
+  const input = row.querySelector('input'), out = row.querySelector('.v');
+  const set = () => { const v = +input.value; out.textContent = v; apply(v); };
+  input.addEventListener('input', set); input.addEventListener('change', () => input.blur()); set();   // blur so WASD goes back to the player
+  aoInputs.push({ label, init, input, set });
+  aoPanel.appendChild(row);
+}
+const btn = (txt, fn) => { const b = document.createElement('button'); b.textContent = txt; b.style.cssText = 'margin:6px 6px 0 0;font:11px monospace;background:#1a2a4a;color:#cde;border:1px solid #3a5a8a;border-radius:3px;padding:2px 8px;cursor:pointer'; b.onclick = fn; aoPanel.appendChild(b); return b; };
+btn('Reset', () => aoInputs.forEach(p => { p.input.value = p.init; p.set(); }));
+const copyBtn = btn('Copy values', () => { navigator.clipboard?.writeText(aoInputs.map(p => `${p.label}: ${p.input.value}`).join('\n')); copyBtn.textContent = 'Copied'; setTimeout(() => copyBtn.textContent = 'Copy values', 1200); });
+// keep slider drags / scrolls from orbiting or zooming the camera, and arrow keys from moving the player
+for (const ev of ['mousedown', 'wheel', 'keydown']) aoPanel.addEventListener(ev, e => e.stopPropagation());
+document.body.appendChild(aoPanel);
+addEventListener('keydown', e => { if (e.code === 'KeyP' && !e.repeat) aoPanel.style.display = aoPanel.style.display === 'none' ? '' : 'none'; });
+
 addEventListener('mousedown', () => drag = true); addEventListener('mouseup', () => drag = false);
 addEventListener('mousemove', e => { if (!drag) return; cam.yaw -= e.movementX * 0.005; cam.pitch = Math.min(1.35, Math.max(-0.35, cam.pitch + e.movementY * 0.004)); cam.free = null; });
 addEventListener('wheel', e => { cam.dist = Math.min(40, Math.max(3, cam.dist + e.deltaY * 0.012)); });
