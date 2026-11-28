@@ -30,7 +30,7 @@ const WATER_Y = -14;
 
 // ======================= renderer / scene =======================
 const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true, powerPreference: 'high-performance' });
-renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
 renderer.setSize(innerWidth, innerHeight);
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -159,20 +159,8 @@ function patchToon(m, o = {}) {
         diffuseColor.rgb = mix( diffuseColor.rgb, vec3( 0.14, 0.32, 0.12 ) * ( 0.65 + 0.7 * vnoise2( vWPos.xz * 2.3 ) ), moss * 0.85 );`} }`);
     if (!rock && (relief || soft)) f = f.replace('#include <map_fragment>', '#include <map_fragment>' + (soft ? `
       diffuseColor.rgb = mix( diffuse * vec3( 0.150, 0.196, 0.228 ), diffuseColor.rgb, 0.36 );     // dressed stone: only a ghost of the block pattern` : '') + (relief ? `
-      { // relief: the height map's slope, measured in world space, lights each block's edge that faces the moon and shades the opposite one
-        vec3 rp1 = dFdx( vWPos ), rp2 = dFdy( vWPos ); vec2 ru1 = dFdx( vMapUv ), ru2 = dFdy( vMapUv );
-        float rdet = ru1.x * ru2.y - ru1.y * ru2.x;
-        if ( abs( rdet ) > 1e-12 ) {
-          vec3 rT = ( rp1 * ru2.y - rp2 * ru1.y ) / rdet, rB = ( rp2 * ru1.x - rp1 * ru2.x ) / rdet;     // world units per tile along u and v
-          vec3 rN = normalize( cross( rp1, rp2 ) ), rL = vec3( -0.46, 0.84, 0.29 ); rL -= rN * dot( rN, rL ); rL /= max( length( rL ), 0.4 );
-          const float re = 0.0018;
-          float h0 = texture2D( hMap, vMapUv ).r;
-          float hu = texture2D( hMap, vMapUv + vec2( re, 0.0 ) ).r - texture2D( hMap, vMapUv - vec2( re, 0.0 ) ).r;
-          float hv = texture2D( hMap, vMapUv + vec2( 0.0, re ) ).r - texture2D( hMap, vMapUv - vec2( 0.0, re ) ).r;
-          float rel = - ( hu * dot( rT, rL ) / dot( rT, rT ) + hv * dot( rB, rL ) / dot( rB, rB ) ) / ( 2.0 * re ) * reliefK;
-          rel = clamp( rel, -1.0, 1.0 ) * ( 1.0 - smoothstep( 2.0, 8.0, min( length( ru1 ), length( ru2 ) ) * 1024.0 ) );     // fades before the joints go sub-pixel
-          diffuseColor.rgb *= ( 1.0 + rel * ( rel > 0.0 ? 0.55 : 0.5 ) ) * mix( 0.66, 1.0, smoothstep( 0.05, 0.6, h0 ) );
-        } }` : ''));
+      // joints sink into shade (the bevel itself now comes from the normal map, lit by the real lights: no second, fixed-direction emboss)
+      diffuseColor.rgb *= mix( 0.66, 1.0, smoothstep( 0.05, 0.6, texture2D( hMap, vMapUv ).r ) );` : ''));
     s.fragmentShader = f.replace('vec3 outgoingLight = reflectedLight.directDiffuse + reflectedLight.indirectDiffuse + totalEmissiveRadiance;', `
       vec3 wN = inverseTransformDirection( normal, viewMatrix );
       float upF = smoothstep( -0.35, 0.9, wN.y );
@@ -226,7 +214,7 @@ function wornBox(w, h, d, o = {}) {
   const Hh = [w / 2, h / 2, d / 2], mn = Math.min(w, h, d), r = Math.min(0.1, mn * 0.32), wear = o.wear ?? 1, [ox, oy, oz] = o.at || [0, 0, 0];
   const sd = hash(ox * 1.7 + (o.seed || 0), oy * 2.3, oz * 3.1 + w * 0.37) * 97, Rw = Math.min(0.5, mn * 0.5), maxChip = Math.min(0.34, mn * 0.3) * wear, wob = Math.min(0.035, mn * 0.12) * wear;
   const pts = Hh.map(half => {
-    const e = [0, r, r + 0.22].filter(v => v < half - 0.01), a = e[e.length - 1], L = 2 * half, set = new Set(e), n = Math.min(160, Math.max(1, Math.ceil((L - 2 * a) / 0.55)));
+    const e = [0, r, r + 0.22].filter(v => v < half - 0.01), a = e[e.length - 1], L = 2 * half, set = new Set(e), n = Math.min(90, Math.max(1, Math.ceil((L - 2 * a) / 0.85)));
     for (const v of e) set.add(L - v);
     for (let i = 1; i < n; i++) set.add(a + (L - 2 * a) * i / n);
     return [...set].sort((p, q) => p - q).map(t => t - half);
@@ -271,12 +259,12 @@ function wbox(w, h, d, x, y, z, parent, mat = trimM, tile = 4) {
   return mesh(wornBox(w, h, d, { world: true, tile, at: [x, y, z] }), mat, x, y, z, parent ? { parent } : {});
 }
 // worn cylinder rim: radial wobble plus bites out of the top edge (noise is a function of the vertex position, so shared rim vertices stay welded)
-function wearCyl(g, amt = 1) {
+function wearCyl(g, amt = 1, bites = true) {     // bites = false keeps the top flat (walkable floors: a bitten cap fan turns into a shallow cone of wedges)
   const p = g.attributes.position, hh = g.parameters.height / 2;
   for (let k = 0; k < p.count; k++) {
     const x = p.getX(k), y = p.getY(k), z = p.getZ(k), rr = Math.hypot(x, z); if (rr < 0.05) continue;
     const sd = Math.atan2(z, x) * 4.0, n = vnoise(sd + g.parameters.radiusTop, 0.5, 3.1), n2 = vnoise(sd * 2.7 + 5, 1.5, g.parameters.height);
-    const sc = 1 + (n - 0.5) * 0.03 * amt, bite = sstep(0.6, 0.82, n2) * Math.min(0.2, hh * 0.9) * amt;
+    const sc = 1 + (n - 0.5) * 0.03 * amt, bite = bites ? sstep(0.6, 0.82, n2) * Math.min(0.2, hh * 0.9) * amt : 0;
     p.setXYZ(k, x * sc, y > 0 ? y - bite : y, z * sc);
   }
   g.computeVertexNormals(); return g;
@@ -472,7 +460,7 @@ function slab(cx, cz, w, d, top, thick) {
   plat(cx, cz, w / 2, d / 2, top);
 }
 function disc(cx, cz, r, top, thick) {
-  mesh(wearCyl(new THREE.CylinderGeometry(r, r, thick, 64), 1.2), [M('wall', r * 0.9, thick / 7), M('floor', r / 3, r / 3), M('rock', 2, 2)], cx, top - thick / 2, cz);
+  mesh(wearCyl(new THREE.CylinderGeometry(r, r, thick, 64), 1.2, false), [M('wall', r * 0.9, thick / 7), M('floor', r / 3, r / 3), M('rock', 2, 2)], cx, top - thick / 2, cz);
   ring(r + 0.28, r + 0.28, 0.44, 64, cx, top - 0.24, cz); ring(r + 0.16, r + 0.16, 0.36, 64, cx, top - thick + 0.24, cz);
   platDisc(cx, cz, r, top);
 }
@@ -1060,7 +1048,7 @@ const cam = { yaw: 0, pitch: 0.34, dist: 11, free: null };
 }
 
 // ======================= post-processing =======================
-const rt = new THREE.WebGLRenderTarget(innerWidth, innerHeight, { samples: 4, type: THREE.HalfFloatType });
+const rt = new THREE.WebGLRenderTarget(innerWidth, innerHeight, { samples: 2, type: THREE.HalfFloatType });     // SMAA finishes the edges: 2x MSAA is enough underneath
 const composer = new EffectComposer(renderer, rt);
 composer.addPass(new RenderPass(scene, camera));
 // shared G-buffer (view normals + depth) feeding both the ambient occlusion and the optional ink outlines
@@ -1069,8 +1057,8 @@ nTarget.depthTexture.type = THREE.UnsignedIntType;
 const normalMat = new THREE.MeshNormalMaterial({ side: THREE.DoubleSide });
 // ground-truth ambient occlusion: grounds every prop, darkens the creases between terraces and under bridges
 const gtao = new GTAOPass(scene, camera, innerWidth, innerHeight, { depthTexture: nTarget.depthTexture, normalTexture: nTarget.texture });
-gtao.updateGtaoMaterial({ radius: 1.6, distanceExponent: 2.0, thickness: 1.2, distanceFallOff: 0.6, scale: 1.5, samples: 16, screenSpaceRadius: false });
-gtao.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 6, rings: 2, samples: 16 });
+gtao.updateGtaoMaterial({ radius: 1.6, distanceExponent: 2.0, thickness: 1.2, distanceFallOff: 0.6, scale: 1.5, samples: 10, screenSpaceRadius: false });
+gtao.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 6, rings: 2, samples: 10 });
 gtao.blendIntensity = 0.85;     // never multiplies below 0.15: no face can go fully black
 composer.addPass(gtao);
 const inkPass = new ShaderPass({
@@ -1241,7 +1229,27 @@ function update(dt, t) {
   }
 }
 let last = performance.now(), clock = 0;
-const frame = () => { const n = performance.now(), dt = Math.min(0.05, (n - last) / 1000); last = n; clock += dt; update(dt, clock); renderAll(); };
+// dynamic resolution: the frame is fill-rate bound, so when it runs slow, render fewer pixels (and claw them back when there is headroom)
+const PR_MAX = Math.min(devicePixelRatio, 1.5), PR_MIN = Math.min(PR_MAX, 0.75);
+// cost is measured, not guessed from the frame interval (which lies whenever the browser caps rAF: background tab, battery saver):
+// every 20th frame is rendered to completion (a 1-pixel read forces the GPU to finish) and timed; decide on the median of 7 such samples
+let prNow = PR_MAX, fN = 0, warm = 90;
+const glc = renderer.getContext(), px1 = new Uint8Array(4), costs = [];
+function renderTimed() {
+  if (warm > 0 || ++fN % 20) { warm--; renderAll(); return; }      // skip load hitches (shader compiles, first shadow bake)
+  glc.readPixels(0, 0, 1, 1, glc.RGBA, glc.UNSIGNED_BYTE, px1);    // drain the queue first, so only this frame is timed
+  const t0 = performance.now(); renderAll(); glc.readPixels(0, 0, 1, 1, glc.RGBA, glc.UNSIGNED_BYTE, px1);
+  costs.push(performance.now() - t0); if (costs.length < 7) return;
+  const ms = costs.sort((a, b) => a - b)[3]; costs.length = 0;
+  let next = prNow;
+  // timed inside rAF the sample also carries the compositor's share of the GPU (~4-5 ms), and shadows/geometry do not scale with pixels:
+  // so only a clearly slow frame (> 20 ms) gives pixels up, in small steps, and anything comfortably fast wins them back
+  if (ms > 20) next = Math.max(PR_MIN, prNow * (ms > 32 ? 0.8 : 0.9));
+  else if (ms < 12 && prNow < PR_MAX) next = Math.min(PR_MAX, prNow * 1.08);
+  if (Math.abs(next - prNow) < 0.02) return;
+  prNow = next; renderer.setPixelRatio(prNow); composer.setPixelRatio(prNow); renderer.setSize(innerWidth, innerHeight); composer.setSize(innerWidth, innerHeight);
+}
+const frame = () => { const n = performance.now(), dt = Math.min(0.05, (n - last) / 1000); last = n; clock += dt; update(dt, clock); renderTimed(); };
 renderer.setAnimationLoop(frame);
 
 // ======================= automation API =======================
@@ -1254,12 +1262,12 @@ window.dungeon = {
   fly: v => { flying = v; setHud(); }, outlines: v => { outlines = v; setHud(); }, ao: v => { aoOn = v; setHud(); },
   aoView: v => { gtao.output = v === true ? GTAOPass.OUTPUT.Denoise : (v || GTAOPass.OUTPUT.Default); }, gtao, gradePass, THREE, composer, nTarget, render: () => renderAll(),
   loop: v => { last = performance.now(); renderer.setAnimationLoop(v ? frame : null); }, tick: dt => { clock += dt; update(dt, clock); },
-  info: () => ({ calls: renderer.info.render.calls, triangles: renderer.info.render.triangles, geometries: renderer.info.memory.geometries, textures: renderer.info.memory.textures }),
+  info: () => ({ calls: renderer.info.render.calls, triangles: renderer.info.render.triangles, geometries: renderer.info.memory.geometries, textures: renderer.info.memory.textures, pixelRatio: +prNow.toFixed(2) }),
   async capture(name, w = 1536, h = 1024) {
     renderer.setPixelRatio(1); renderer.setSize(w, h); composer.setPixelRatio(1); composer.setSize(w, h); camera.aspect = w / h; camera.updateProjectionMatrix();
     await wait(150); update(0, clock); renderAll(); renderAll();
     const url = renderer.domElement.toDataURL('image/png'); await fetch('/save/' + name, { method: 'POST', body: url });
-    renderer.setPixelRatio(Math.min(devicePixelRatio, 2)); renderer.setSize(innerWidth, innerHeight); composer.setPixelRatio(Math.min(devicePixelRatio, 2)); composer.setSize(innerWidth, innerHeight); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
+    renderer.setPixelRatio(prNow); renderer.setSize(innerWidth, innerHeight); composer.setPixelRatio(prNow); composer.setSize(innerWidth, innerHeight); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
     return name;
   },
   wait, player, cam, scene, renderer, groundY, relief: RELIEF, nscale: v => NSCALE.set(v, v), moon, boomState: () => ({ camLift, boom, pos: camera.position.toArray().map(v => +v.toFixed(2)) }),
