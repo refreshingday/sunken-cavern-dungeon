@@ -195,16 +195,80 @@ const glowSprite = (c0, size, op, x, y, z, parent = scene) => { const s = new TH
 const faceted = g => { const n = g.toNonIndexed(); n.computeVertexNormals(); return n; };
 // ---- trim kit: copings, caps, plinths, nosings, string courses. Dressed stone, world-space UVs (never stretched), one material = one batch ----
 const trimM = patchToon(new THREE.MeshToonMaterial({ map: T('wall', 1, 1), gradientMap: gradient }), { soft: true });
-function wbox(w, h, d, x, y, z, parent, mat = trimM, tile = 4) {
-  const g = new THREE.BoxGeometry(w, h, d), p = g.attributes.position, uv = g.attributes.uv;
-  for (let k = 0; k < 24; k++) {
-    const f = k >> 2, X = p.getX(k) + x, Y = p.getY(k) + y, Z = p.getZ(k) + z;
-    if (f < 2) uv.setXY(k, (f === 0 ? -Z : Z) / tile, Y / tile); else if (f < 4) uv.setXY(k, X / tile, -Z / tile); else uv.setXY(k, (f === 4 ? X : -X) / tile, Y / tile);
+const wallM = M('wall', 1, 1);
+// ---- weathered stone: a box with a worn (rounded) edge, a gently wandering silhouette and the odd chipped bite.
+//      Built face by face on a tensor grid that is dense near every edge, so the damage has something to bend. ----
+const sstep = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+function wornBox(w, h, d, o = {}) {
+  const Hh = [w / 2, h / 2, d / 2], mn = Math.min(w, h, d), r = Math.min(0.1, mn * 0.32), wear = o.wear ?? 1, [ox, oy, oz] = o.at || [0, 0, 0];
+  const sd = hash(ox * 1.7 + (o.seed || 0), oy * 2.3, oz * 3.1 + w * 0.37) * 97, Rw = Math.min(0.5, mn * 0.5), maxChip = Math.min(0.34, mn * 0.3) * wear, wob = Math.min(0.035, mn * 0.12) * wear;
+  const pts = Hh.map(half => {
+    const e = [0, r, r + 0.22].filter(v => v < half - 0.01), a = e[e.length - 1], L = 2 * half, set = new Set(e), n = Math.min(160, Math.max(1, Math.ceil((L - 2 * a) / 0.55)));
+    for (const v of e) set.add(L - v);
+    for (let i = 1; i < n; i++) set.add(a + (L - 2 * a) * i / n);
+    return [...set].sort((p, q) => p - q).map(t => t - half);
+  });
+  const pos = [], uvs = [], idx = [], g = new THREE.BufferGeometry(), P = [0, 0, 0], W = [0, 0, 0];
+  const uvRaw = (f, X, Y, Z) => f < 2 ? [f === 0 ? -Z : Z, Y] : f < 4 ? [X, -Z] : [f === 4 ? X : -X, Y];
+  const ext = [[d, h], [d, h], [w, d], [w, d], [w, h], [w, h]];
+  let base = 0;
+  for (let f = 0; f < 6; f++) {
+    const ax = f >> 1, sg = f & 1 ? -1 : 1, u = (ax + 1) % 3, v = (ax + 2) % 3, PU = pts[u], PV = pts[v], nv = PV.length, start = idx.length;
+    for (let i = 0; i < PU.length; i++) for (let j = 0; j < nv; j++) {
+      P[ax] = sg * Hh[ax]; P[u] = PU[i]; P[v] = PV[j];
+      const [ur, vr] = o.world ? uvRaw(f, P[0] + ox, P[1] + oy, P[2] + oz) : uvRaw(f, P[0], P[1], P[2]);
+      if (o.world) uvs.push(ur / (o.tile || 4), vr / (o.tile || 4)); else uvs.push(ur / ext[f][0] + 0.5, vr / ext[f][1] + 0.5);
+      const q = [Hh[0] - Math.abs(P[0]), Hh[1] - Math.abs(P[1]), Hh[2] - Math.abs(P[2])];
+      let ew = 0; for (const [i1, i2] of [[0, 1], [0, 2], [1, 2]]) ew = Math.max(ew, 1 - sstep(0, Rw, Math.hypot(q[i1], q[i2])));
+      for (let k = 0; k < 3; k++) W[k] = P[k] + [ox, oy, oz][k] + sd;
+      // rounded edge
+      const inn = [0, 1, 2].map(k => Math.max(-(Hh[k] - r), Math.min(Hh[k] - r, P[k]))), dl = Math.hypot(P[0] - inn[0], P[1] - inn[1], P[2] - inn[2]);
+      const Q = dl > r + 1e-6 ? [0, 1, 2].map(k => inn[k] + (P[k] - inn[k]) * (r / dl)) : [P[0], P[1], P[2]];
+      if (ew > 0 && wear > 0) {
+        const chip = sstep(0.56, 0.8, vnoise(W[0] * 1.5, W[1] * 1.5, W[2] * 1.5)) * (0.45 + 0.55 * vnoise(W[0] * 5 + 9, W[1] * 5, W[2] * 5)) * maxChip * ew;
+        for (let k = 0; k < 3; k++) {
+          const wk = 1 - sstep(0, Rw, q[k]);
+          Q[k] += (vnoise(W[0] * 1.3 + k * 17, W[1] * 1.3, W[2] * 1.3) - 0.5) * 2 * wob * ew - Math.sign(P[k] || 1) * chip * wk;
+        }
+      }
+      pos.push(Q[0], Q[1], Q[2]);
+    }
+    for (let i = 0; i < PU.length - 1; i++) for (let j = 0; j < nv - 1; j++) {
+      const a = base + i * nv + j, b = a + nv, c = b + 1, e = a + 1;
+      if (sg > 0) idx.push(a, b, c, a, c, e); else idx.push(a, c, b, a, e, c);
+    }
+    if (o.groups) g.addGroup(start, idx.length - start, f);
+    base = pos.length / 3;
   }
-  g.userData.wuv = true;     // already mapped in world space: mesh() must not re-space it
-  return mesh(g, mat, x, y, z, parent ? { parent } : {});
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2)); g.setIndex(idx); g.computeVertexNormals();
+  g.userData.wuv = true;     // mapped here: mesh() must not re-space it
+  return g;
 }
-const ring = (rT, rB, h, seg, x, y, z, parent) => mesh(new THREE.CylinderGeometry(rT, rB, h, seg), trimM, x, y, z, parent ? { parent } : {});
+function wbox(w, h, d, x, y, z, parent, mat = trimM, tile = 4) {
+  return mesh(wornBox(w, h, d, { world: true, tile, at: [x, y, z] }), mat, x, y, z, parent ? { parent } : {});
+}
+// worn cylinder rim: radial wobble plus bites out of the top edge (noise is a function of the vertex position, so shared rim vertices stay welded)
+function wearCyl(g, amt = 1) {
+  const p = g.attributes.position, hh = g.parameters.height / 2;
+  for (let k = 0; k < p.count; k++) {
+    const x = p.getX(k), y = p.getY(k), z = p.getZ(k), rr = Math.hypot(x, z); if (rr < 0.05) continue;
+    const sd = Math.atan2(z, x) * 4.0, n = vnoise(sd + g.parameters.radiusTop, 0.5, 3.1), n2 = vnoise(sd * 2.7 + 5, 1.5, g.parameters.height);
+    const sc = 1 + (n - 0.5) * 0.03 * amt, bite = sstep(0.6, 0.82, n2) * Math.min(0.2, hh * 0.9) * amt;
+    p.setXYZ(k, x * sc, y > 0 ? y - bite : y, z * sc);
+  }
+  g.computeVertexNormals(); return g;
+}
+const ring = (rT, rB, h, seg, x, y, z, parent) => mesh(seg >= 14 ? wearCyl(new THREE.CylinderGeometry(rT, rB, h, seg)) : new THREE.CylinderGeometry(rT, rB, h, seg), trimM, x, y, z, parent ? { parent } : {});
+// rubble: a few fallen, chipped lumps of the same dressed stone
+function rubble(x, y, z, R, n, parent) {
+  for (let i = 0; i < n; i++) {
+    const a = rnd() * 6.283, dd = R * (0.55 + rnd() * 0.7), sz = 0.1 + rnd() * rnd() * 0.5;
+    const g = faceted(new THREE.IcosahedronGeometry(sz, 0)), pp = g.attributes.position;
+    for (let k = 0; k < pp.count; k++) { const hx = hash(pp.getX(k) * 9, pp.getY(k) * 9, pp.getZ(k) * 9 + i); pp.setXYZ(k, pp.getX(k) * (0.75 + hx * 0.5), pp.getY(k) * (0.5 + hx * 0.4), pp.getZ(k) * (0.75 + (1 - hx) * 0.5)); }
+    g.computeVertexNormals();
+    const m = mesh(g, trimM, x + Math.cos(a) * dd, y + sz * 0.28, z + Math.sin(a) * dd, parent ? { parent } : {}); m.rotation.set(rnd() * 3, rnd() * 6, rnd() * 3);
+  }
+}
 
 // cavern wall radius function (shared by the shell, waterfalls and wall ledges)
 const STRATA = 12.5;
@@ -379,12 +443,13 @@ function rockColumn(cx, cz, rTop, rBot, yTop, yBot, seg = 18, tint = 0xb4c6f0, s
 }
 function slab(cx, cz, w, d, top, thick) {
   const sx = M('wall', d / 7, thick / 7), sz = M('wall', w / 7, thick / 7), tp = M('floor', w / 9, d / 9), bt = M('rock', 2, 2);
-  mesh(new THREE.BoxGeometry(w, thick, d), [sx, sx, tp, bt, sz, sz], cx, top - thick / 2, cz);
+  mesh(wornBox(w, thick, d, { groups: true, at: [cx, top - thick / 2, cz], wear: 1.3 }), [sx, sx, tp, bt, sz, sz], cx, top - thick / 2, cz);
+  for (const [qx, qz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) if (hash(cx + qx, cz + qz, w) > 0.45) rubble(cx + qx * (w / 2 - 0.5), top, cz + qz * (d / 2 - 0.5), 0.9, 2 + (rnd() * 3 | 0));
   wbox(w + 0.56, 0.44, d + 0.56, cx, top - 0.24, cz); wbox(w + 0.3, 0.36, d + 0.3, cx, top - thick + 0.24, cz);
   plat(cx, cz, w / 2, d / 2, top);
 }
 function disc(cx, cz, r, top, thick) {
-  mesh(new THREE.CylinderGeometry(r, r, thick, 64), [M('wall', r * 0.9, thick / 7), M('floor', r / 3, r / 3), M('rock', 2, 2)], cx, top - thick / 2, cz);
+  mesh(wearCyl(new THREE.CylinderGeometry(r, r, thick, 64), 1.2), [M('wall', r * 0.9, thick / 7), M('floor', r / 3, r / 3), M('rock', 2, 2)], cx, top - thick / 2, cz);
   ring(r + 0.28, r + 0.28, 0.44, 64, cx, top - 0.24, cz); ring(r + 0.16, r + 0.16, 0.36, 64, cx, top - thick + 0.24, cz);
   platDisc(cx, cz, r, top);
 }
@@ -416,7 +481,7 @@ function flame(x, y, z, s = 1, light = false) {
   if (light) { const l = new THREE.PointLight(0xff9a40, 60, 28, 1.7); l.position.set(x, y + 1.6, z); scene.add(l); }
 }
 function torchBlock(x, z, y0, light = false) {
-  mesh(new THREE.BoxGeometry(1.7, 2.6, 1.7), [stoneSide, stoneSide, M('wall', 0.3, 0.3), stoneSide, stoneSide, stoneSide], x, y0 + 1.3, z);
+  mesh(wornBox(1.7, 2.6, 1.7, { groups: true, at: [x, y0 + 1.3, z] }), [stoneSide, stoneSide, M('wall', 0.3, 0.3), stoneSide, stoneSide, stoneSide], x, y0 + 1.3, z); rubble(x, y0, z, 1.6, 3);
   wbox(2.2, 0.5, 2.2, x, y0 + 2.85, z);
   wbox(2.14, 0.4, 2.14, x, y0 + 0.2, z); wbox(1.92, 0.2, 1.92, x, y0 + 2.46, z); wbox(1.9, 0.14, 1.9, x, y0 + 0.9, z);
   mesh(new THREE.CylinderGeometry(0.8, 0.45, 0.6, 10), darkM, x, y0 + 3.3, z);
@@ -435,10 +500,10 @@ const ivyMat = (() => {
 const ivy = (x, y, z, ry, w, h, parent = scene) => { const m = mesh(new THREE.PlaneGeometry(w, h), ivyMat, x, y, z, { cast: false, parent }); m.rotation.y = ry; return m; };
 function pillar(x, z, y0, h, glow = true, withIvy = false) {
   const g = new THREE.Group(); g.position.set(x, y0, z); scene.add(g);
-  mesh(new THREE.BoxGeometry(3.6, 1.1, 3.6), M('wall', 1, 0.3), 0, 0.55, 0, { parent: g });
+  wbox(3.6, 1.1, 3.6, 0, 0.55, 0, g, wallM, 5); rubble(0, 0, 0, 2.5, 5, g);
   mesh(new THREE.CylinderGeometry(1.15, 1.35, h, 14), M('wall', 2, h / 4), 0, h / 2 + 0.5, 0, { parent: g });
-  mesh(new THREE.BoxGeometry(3.4, 1.0, 3.4), M('wall', 1, 0.3), 0, h + 0.5, 0, { parent: g });
-  mesh(new THREE.BoxGeometry(2.6, 0.7, 2.6), M('wall', 1, 0.3), 0, h + 1.35, 0, { parent: g });
+  wbox(3.4, 1.0, 3.4, 0, h + 0.5, 0, g, wallM, 5);
+  wbox(2.6, 0.7, 2.6, 0, h + 1.35, 0, g, wallM, 5);
   wbox(3.0, 0.42, 3.0, 0, 1.3, 0, g); ring(1.56, 1.66, 0.34, 14, 0, 1.68, 0, g); ring(1.42, 1.5, 0.22, 14, 0, 2.1, 0, g);
   ring(1.34, 1.34, 0.24, 14, 0, h - 0.95, 0, g); ring(1.66, 1.2, 0.62, 14, 0, h - 0.3, 0, g); wbox(3.72, 0.24, 3.72, 0, h + 0.9, 0, g);
   if (glow) {
@@ -458,7 +523,7 @@ function archGeo(span, H, hole, depth) {
   const g = new THREE.ExtrudeGeometry(s, { depth, bevelEnabled: false, curveSegments: 20 }); g.translate(0, 0, -depth / 2); g.rotateY(Math.PI / 2); return g;
 }
 function post(x, y, z, parent, lamp = true) {     // y = the surface it stands on
-  mesh(new THREE.BoxGeometry(0.9, 1.8, 0.9), M('wall', 0.3, 0.5), x, y + 0.9, z, parent ? { parent } : {});
+  wbox(0.9, 1.8, 0.9, x, y + 0.9, z, parent, wallM, 3);
   wbox(1.22, 0.34, 1.22, x, y + 0.17, z, parent); wbox(1.06, 0.14, 1.06, x, y + 1.42, z, parent); wbox(1.26, 0.22, 1.26, x, y + 1.91, z, parent);
   mesh(faceted(new THREE.ConeGeometry(0.76, 0.44, 4)), trimM, x, y + 2.24, z, parent ? { parent } : {}).rotation.y = Math.PI / 4;
   if (lamp) { const l = mesh(new THREE.OctahedronGeometry(0.26), postLampMat, x, y + 2.88, z, { parent, cast: false, rec: false }); l.scale.y = 1.5; }
@@ -466,7 +531,7 @@ function post(x, y, z, parent, lamp = true) {     // y = the surface it stands o
 function bridge(cx, cz, len, width, top, alongX) {
   const g = new THREE.Group(); g.position.set(cx, 0, cz); g.rotation.y = alongX ? Math.PI / 2 : 0; scene.add(g);
   const thick = 1.7;
-  mesh(new THREE.BoxGeometry(width, thick, len), [M('wall', len / 7, 0.25), M('wall', len / 7, 0.25), M('floor', width / 9, len / 9), M('rock', 1, 1), M('wall', width / 7, 0.25), M('wall', width / 7, 0.25)], 0, top - thick / 2, 0, { parent: g });
+  mesh(wornBox(width, thick, len, { groups: true, at: [cx, top - thick / 2, cz], wear: 1.2 }), [M('wall', len / 7, 0.25), M('wall', len / 7, 0.25), M('floor', width / 9, len / 9), M('rock', 1, 1), M('wall', width / 7, 0.25), M('wall', width / 7, 0.25)], 0, top - thick / 2, 0, { parent: g });
   for (const sx of [-1, 1]) {
     const rx = sx * (width / 2 - 0.3), n = Math.floor(len / 5), bay = len / n;
     wbox(0.64, 0.26, len, rx, top + 0.13, 0, g);                               // plinth course
@@ -488,7 +553,7 @@ function bridge(cx, cz, len, width, top, alongX) {
   }
   for (let i = 0; i <= n; i++) {
     const pz = -len / 2 + sp * i;
-    mesh(new THREE.BoxGeometry(width - 0.4, spring + 14.5, 1.8), M('wall', 1, (spring + 14) / 7), 0, (spring - 14.5) / 2, pz, { parent: g });
+    wbox(width - 0.4, spring + 14.5, 1.8, 0, (spring - 14.5) / 2, pz, g, wallM, 6);
     wbox(width, 0.44, 2.3, 0, spring - 0.04, pz, g);                           // impost band where the arches spring
     shore.push(alongX ? { t: 'b', x: cx + pz, z: cz, hw: 0.9, hd: (width - 0.4) / 2 } : { t: 'b', x: cx, z: cz + pz, hw: (width - 0.4) / 2, hd: 0.9 });
   }
@@ -506,13 +571,17 @@ const crystalMaterial = glow => new THREE.ShaderMaterial({
   fragmentShader: `uniform float t, glow; varying vec3 vWN; varying vec3 vWP; varying float vK;
     #include <fog_pars_fragment>
     void main(){ vec3 N = normalize(vWN), V = normalize(cameraPosition - vWP);
-      float fr = pow(1.0 - abs(dot(N, V)), 2.0);
+      float ndv = clamp(abs(dot(N, V)), 0.0, 1.0);
+      float fr = pow(1.0 - ndv, 2.0);
       float facet = dot(N, normalize(vec3(-0.35, 0.8, 0.45))) * 0.5 + 0.5;
       float band = floor(facet * 3.0 + 0.5) / 3.0;
-      vec3 c = mix(vec3(0.010, 0.15, 0.40), vec3(0.07, 0.50, 0.82), band);
-      c *= 0.75 + 0.45 * smoothstep(0.0, 1.0, vK);
-      c += vec3(0.35, 0.85, 1.0) * fr * 0.55;
-      c *= glow * (1.0 + 0.1 * sin(t * 1.6 + vWP.x * 0.7 + vWP.z * 0.5));
+      float pulse = 1.0 + 0.16 * sin(t * 1.6 + vWP.x * 0.7 + vWP.z * 0.5);
+      vec3 c = mix(vec3(0.01, 0.16, 0.42), vec3(0.06, 0.48, 0.85), band);       // self-lit facets (HDR, so bloom picks them up)
+      c = mix(c, vec3(0.2, 0.85, 1.25), pow(ndv, 2.0) * 0.45);                    // inner core: bright where you look straight in
+      c *= 0.8 + 0.5 * smoothstep(0.0, 1.0, vK);
+      c += vec3(0.25, 0.8, 1.0) * smoothstep(0.62, 1.0, vK) * 0.5;                // hot tip
+      c += vec3(0.2, 0.65, 0.9) * fr * 0.7;                                       // rim
+      c *= mix(1.0, glow, 0.35) * pulse;
       gl_FragColor = vec4(c, 1.0);
       #include <fog_fragment>
     }`
@@ -526,7 +595,7 @@ function crystalCluster(x, y, z, s = 1, n = 6, big = false, parent = scene) {
     const m = mesh(faceted(new THREE.LatheGeometry(pts, 6)), crystalMat, (rnd() - 0.5) * 2 * s, -0.2, (rnd() - 0.5) * 2 * s, { parent: g, cast: false });
     m.rotation.set((rnd() - 0.5) * 0.8, rnd() * 3, (rnd() - 0.5) * 0.8);
   }
-  glowSprite('rgba(80,235,255,.75)', 8 * s, 0.25, 0, 1.6 * s, 0, g);
+  glowSprite('rgba(80,235,255,.9)', 11 * s, 0.5, 0, 1.8 * s, 0, g);
   if (big) { const l = new THREE.PointLight(0x3fe0ff, 36, 30, 1.7); l.position.set(0, 3, 0); g.add(l); }
   return g;
 }
@@ -580,7 +649,6 @@ for (const sx of [-1, 1]) {
   torchBlock(sx * 9, 40, 6, true); torchBlock(sx * 15.5, 37, 6);
   crystalCluster(sx * 16, 6, 41, 1.2, 7);
 }
-runeCircle(0, 6, 35, 12);
 // stairs down to the bridge
 const pS = [];
 for (let i = 0; i < 15; i++) {
@@ -595,7 +663,6 @@ bridge(0, 4.2, 19.1, 9.8, 0.03, false);
 // ---- C: central rune island ----
 rockColumn(0, -22, 16.3, 7, -1.5, -14.5, 28);
 disc(0, -22, 17, 0, 3);
-runeCircle(0, 0, -22, 22);
 for (const [px, pz, h] of [[-13, -12, 15], [13, -12, 18], [-16, -22, 14], [16, -22, 17], [-12, -33, 16]]) pillar(px, pz, 0, h, true, h === 14);
 for (const [x, z, l] of [[-7, -7, false], [7, -7, false], [0, -4.5, false], [-9, -37, true], [9, -37, false]]) torchBlock(x, z, 0, l);
 crystalCluster(-13, 0, -17, 1.3, 7); crystalCluster(13, 0, -28, 1.1, 6);
@@ -614,7 +681,6 @@ mesh(new THREE.BoxGeometry(9.6, 16, 3.2), M('wall', 1.3, 2), 0, -6.5, -41.6); sh
 const DT = 5.5, Z0 = -53;
 rockColumn(0, Z0, 13.8, 8, DT - 2, -14.5, 26, 0xb4c6f0, 1, 0.8);
 slab(0, Z0, 30, 24, DT, 4);
-runeCircle(0, DT, Z0 - 1, 17);
 pillar(-10, Z0 - 4, DT, 21, true, true); pillar(10, Z0 - 4, DT, 17, true);
 const archMat = M('wall', 4, 1.6), shardMat = M('wall', 0.3, 0.25);
 const arch = mesh(new THREE.TorusGeometry(10, 1.25, 12, 48, Math.PI * 0.62), archMat, 0, DT + 22.7, Z0 - 4); arch.rotation.z = Math.PI * 0.38;
@@ -639,7 +705,7 @@ rockColumn(-48, -22, 10.4, 5.5, -1.5, -14.5, 20); disc(-48, -22, 11, 0, 3); rune
 torchBlock(-52, -17, 0, true); torchBlock(-52, -27, 0); pillar(-44, -28, 0, 12); pillar(-44, -16, 0, 12);
 crystalCluster(-54, 0, -22, 1.5, 8, true); banner(-55.6, 8, -22, Math.PI / 2, 3.4, 9);
 bridge(26, -24, 26, 7, 0.03, true);
-rockColumn(48, -24, 10.4, 5.5, -1.5, -14.5, 20); disc(48, -24, 11, 0, 3); runeCircle(48, 0, -24, 12);
+rockColumn(48, -24, 10.4, 5.5, -1.5, -14.5, 20); disc(48, -24, 11, 0, 3);
 torchBlock(52, -19, 0, true); torchBlock(52, -29, 0); pillar(44, -30, 0, 14); pillar(44, -18, 0, 14);
 crystalCluster(54, 0, -24, 1.4, 7, true); banner(55.6, 8, -24, -Math.PI / 2, 3.4, 9);
 
@@ -982,17 +1048,29 @@ const inkPass = new ShaderPass({
 });
 inkPass.uniforms.tNormal.value = nTarget.texture; inkPass.uniforms.tDepth.value = nTarget.depthTexture;   // ShaderPass clones uniforms and drops RT textures: reassign
 composer.addPass(inkPass);
-composer.addPass(new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.42, 0.8, 0.78));
+composer.addPass(new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.5, 0.85, 0.72));
 composer.addPass(new OutputPass());
-composer.addPass(new ShaderPass({   // colour grade: saturation, contrast, warm highlights / cool shadows, vignette
-  uniforms: { tDiffuse: { value: null } }, vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.); }',
-  fragmentShader: `uniform sampler2D tDiffuse; varying vec2 vUv;
-    void main(){ vec3 c = texture2D(tDiffuse, vUv).rgb; float l = dot(c, vec3(.299,.587,.114));
+const gradePass = new ShaderPass({   // lens + grade: chromatic fringe, unsharp mask, saturation / contrast, split toning, vignette, film grain
+  uniforms: { tDiffuse: { value: null }, res: { value: new THREE.Vector2(1, 1) }, time: { value: 0 }, ca: { value: 1.0 }, sharp: { value: 0.35 }, grain: { value: 0.035 }, vig: { value: 1.0 } },
+  vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.); }',
+  fragmentShader: `uniform sampler2D tDiffuse; uniform vec2 res; uniform float time, ca, sharp, grain, vig; varying vec2 vUv;
+    float h21(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+    void main(){
+      vec2 q = vUv - .5; float r2 = dot(q, q);
+      vec2 o = q * r2 * 0.009 * ca;                                                            // fringe grows with the square of the distance from centre
+      vec3 c = vec3(texture2D(tDiffuse, vUv + o).r, texture2D(tDiffuse, vUv).g, texture2D(tDiffuse, vUv - o).b);
+      vec2 px = 1.0 / res;                                                                     // unsharp mask: crisper stone joints and painted edges
+      vec3 bl = ( texture2D(tDiffuse, vUv + vec2(px.x, 0.)).rgb + texture2D(tDiffuse, vUv - vec2(px.x, 0.)).rgb + texture2D(tDiffuse, vUv + vec2(0., px.y)).rgb + texture2D(tDiffuse, vUv - vec2(0., px.y)).rgb ) * .25;
+      c += clamp(c - bl, -.12, .12) * sharp * 2.0;
+      c = max(c, vec3(0.));
+      float l = dot(c, vec3(.299,.587,.114));
       c = mix(vec3(l), c, 1.18); c = (c - .5) * 1.06 + .5;
       c *= mix(vec3(.94,.98,1.06), vec3(1.06,1.0,.93), smoothstep(.22,.8,l));
-      float v = smoothstep(.95,.3,length((vUv-.5)*vec2(1.15,1.))); c *= mix(.62,1.,v);
-      gl_FragColor = vec4(c,1.); }`
-}));
+      float v = smoothstep(.95,.3,length(q * vec2(1.15,1.))); c *= mix(1.0 - .38 * vig, 1., v);
+      c += (h21(vUv * res + fract(time * 7.13) * 91.7) - .5) * grain * (1.0 - .5 * l);        // fine grain, strongest in the shadows
+      gl_FragColor = vec4(max(c, vec3(0.)),1.); }`
+});
+composer.addPass(gradePass);
 composer.addPass(new SMAAPass());
 let outlines = false, aoOn = true;          // outlines default OFF (toggle with O), ambient occlusion default ON (toggle with G)
 let gHide = null;
@@ -1015,7 +1093,7 @@ function renderGBuffer() {
 function renderAll() {
   renderer.info.reset();
   if (outlines || aoOn) renderGBuffer();
-  inkPass.enabled = outlines; gtao.enabled = aoOn;
+  inkPass.enabled = outlines; gtao.enabled = aoOn; gradePass.uniforms.time.value = TIME.value; renderer.getDrawingBufferSize(_sz); gradePass.uniforms.res.value.copy(_sz);
   composer.render();
 }
 
@@ -1132,7 +1210,7 @@ window.dungeon = {
   freeCam: (pos, look) => { cam.free = { pos: new THREE.Vector3(...pos), look: new THREE.Vector3(...look) }; },
   place: (x, z, y) => { const g = groundY(x, z); player.position.set(x, y ?? (g > 50 ? 0 : g), z); },
   fly: v => { flying = v; setHud(); }, outlines: v => { outlines = v; setHud(); }, ao: v => { aoOn = v; setHud(); },
-  aoView: v => { gtao.output = v === true ? GTAOPass.OUTPUT.Denoise : (v || GTAOPass.OUTPUT.Default); }, gtao, THREE, composer, nTarget, render: () => renderAll(),
+  aoView: v => { gtao.output = v === true ? GTAOPass.OUTPUT.Denoise : (v || GTAOPass.OUTPUT.Default); }, gtao, gradePass, THREE, composer, nTarget, render: () => renderAll(),
   loop: v => { last = performance.now(); renderer.setAnimationLoop(v ? frame : null); }, tick: dt => { clock += dt; update(dt, clock); },
   info: () => ({ calls: renderer.info.render.calls, triangles: renderer.info.render.triangles, geometries: renderer.info.memory.geometries, textures: renderer.info.memory.textures }),
   async capture(name, w = 1536, h = 1024) {
