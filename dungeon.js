@@ -51,6 +51,7 @@ await Promise.all(['floor', 'wall', 'rock', 'vine'].map(async n => {
   const t = await loader.loadAsync(`./tex/${n}.png`);
   t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = aniso; baseTex[n] = t;
 }));
+const vineHang = await loader.loadAsync('./tex/vine_hang.png');
 // height maps baked from the albedo (joints low, blocks pillowed): they shade every course of stone
 const hTex = {};
 await Promise.all(['floor', 'wall'].map(async n => { const t = await loader.loadAsync(`./tex/${n}_h.png`); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = aniso; hTex[n] = t; }));
@@ -498,14 +499,9 @@ function torchBlock(x, z, y0, light = false) {
   mesh(new THREE.CylinderGeometry(0.8, 0.45, 0.6, 10), darkM, x, y0 + 3.3, z);
   flame(x, y0 + 3.5, z, 1.0, light); circles.push({ x, z, r: 1.35, y: y0, h: 3.6 });
 }
-// ivy decal (the generated vine texture, blob-masked)
+// hanging ivy: a generated cutout (real alpha: a leafy band along the top that splits into strands of different lengths, open gaps between)
 const ivyMat = (() => {
-  const W = 512, c = document.createElement('canvas'); c.width = c.height = W; const g = c.getContext('2d');
-  const m = document.createElement('canvas'); m.width = m.height = W; const mg = m.getContext('2d');
-  for (let k = 0; k < 22; k++) { const bx = rnd() * W, by = rnd() * W * 0.55, r = 40 + rnd() * 80, gr = mg.createRadialGradient(bx, by, 0, bx, by, r); gr.addColorStop(0, 'rgba(0,0,0,1)'); gr.addColorStop(0.65, 'rgba(0,0,0,.9)'); gr.addColorStop(1, 'rgba(0,0,0,0)'); mg.fillStyle = gr; mg.fillRect(0, 0, W, W); }
-  mg.strokeStyle = '#000'; mg.lineCap = 'round'; for (let k = 0; k < 14; k++) { const x = rnd() * W; mg.lineWidth = 14 + rnd() * 22; mg.beginPath(); mg.moveTo(x, 0); mg.lineTo(x + (rnd() - 0.5) * 40, W * (0.45 + rnd() * 0.5)); mg.stroke(); }
-  g.drawImage(baseTex.vine.image, 0, 0, W, W); g.globalCompositeOperation = 'destination-in'; g.drawImage(m, 0, 0);
-  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
+  const t = vineHang; t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping; t.anisotropy = aniso;
   return new THREE.MeshToonMaterial({ map: t, gradientMap: gradient, transparent: true, alphaTest: 0.35, side: THREE.DoubleSide });
 })();
 // ivy as foliage with depth, not a decal: three bulged, noise-warped sheets stacked off the wall (back darker, front lit), each sampling a different window of the leaf texture,
@@ -1010,10 +1006,10 @@ scene.add(motes);
 
 // ======================= player (placeholder box) =======================
 const player = new THREE.Group(); scene.add(player);
-const body = mesh(new THREE.BoxGeometry(1, 1.8, 1), flat(0xf2b84a, { emissive: 0x1e1400 }), 0, 0.9, 0, { parent: player });
+const body = mesh(new THREE.BoxGeometry(1, 1.8, 1), flat(0xd89a34), 0, 0.9, 0, { parent: player });
 mesh(new THREE.BoxGeometry(0.4, 0.4, 0.5), flat(0xd4482a), 0, 1.3, -0.7, { parent: player });
 // carry light hangs well above the head: close over the box it blew the top face out into a bloom glow (same pool on the floor: brighter, farther)
-const plLight = new THREE.PointLight(0xffe0a0, 15, 16, 1.8); plLight.position.set(0, 5.2, 0); player.add(plLight);
+const plLight = new THREE.PointLight(0xffe0a0, 6, 14, 1.8); plLight.position.set(0, 5.2, 0); player.add(plLight);
 const SPAWN = [0, 6, 37];
 player.position.set(...SPAWN);
 const cam = { yaw: 0, pitch: 0.34, dist: 11, free: null };
