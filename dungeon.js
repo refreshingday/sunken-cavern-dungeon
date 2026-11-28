@@ -54,7 +54,30 @@ await Promise.all(['floor', 'wall', 'rock', 'vine'].map(async n => {
 // height maps baked from the albedo (joints low, blocks pillowed): they shade every course of stone
 const hTex = {};
 await Promise.all(['floor', 'wall'].map(async n => { const t = await loader.loadAsync(`./tex/${n}_h.png`); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = aniso; hTex[n] = t; }));
-const RELIEF = { value: 0.12 };     // joint depth in world units
+const RELIEF = { value: 0.07 };     // joint depth in world units (the normal maps below now carry most of the bumps)
+// tangent-space normal maps, derived from the same height maps (Sobel, OpenGL convention: +v is up the image)
+const nTex = {};
+for (const n of ['floor', 'wall']) {
+  const img = hTex[n].image, W = img.width, H = img.height, c = document.createElement('canvas'); c.width = W; c.height = H;
+  const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(img, 0, 0);
+  const src = g.getImageData(0, 0, W, H), hs = new Float32Array(W * H), out = g.createImageData(W, H), K = n === 'floor' ? 3.2 : 2.8;
+  for (let i = 0; i < W * H; i++) hs[i] = src.data[i * 4] / 255;
+  const at = (x, y) => hs[((y + H) % H) * W + ((x + W) % W)];
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const dx = (at(x + 1, y - 1) + 2 * at(x + 1, y) + at(x + 1, y + 1)) - (at(x - 1, y - 1) + 2 * at(x - 1, y) + at(x - 1, y + 1));
+    const dy = (at(x - 1, y - 1) + 2 * at(x, y - 1) + at(x + 1, y - 1)) - (at(x - 1, y + 1) + 2 * at(x, y + 1) + at(x + 1, y + 1));
+    let nx = -dx * K, ny = -dy * K, nz = 1; const l = Math.hypot(nx, ny, nz); nx /= l; ny /= l; nz /= l;
+    const o = (y * W + x) * 4; out.data[o] = (nx * 0.5 + 0.5) * 255; out.data[o + 1] = (ny * 0.5 + 0.5) * 255; out.data[o + 2] = (nz * 0.5 + 0.5) * 255; out.data[o + 3] = 255;
+  }
+  g.putImageData(out, 0, 0);
+  const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = aniso; t.colorSpace = THREE.NoColorSpace; nTex[n] = t;
+}
+const NSCALE = new THREE.Vector2(1, 1);
+const nCache = {};
+function NT(name, rx = 1, ry = 1) {
+  const k = `${name}|${rx.toFixed(2)}|${ry.toFixed(2)}`; if (nCache[k]) return nCache[k];
+  const t = nTex[name].clone(); t.repeat.set(rx, ry); t.needsUpdate = true; return (nCache[k] = t);
+}
 window.__texReady = true;
 
 // ======================= helpers =======================
@@ -164,7 +187,7 @@ function patchToon(m, o = {}) {
 const matCache = new Map();
 function M(name, rx, ry, color = 0xffffff, side = THREE.FrontSide, local = false) {
   const k = `${name}|${rx.toFixed(2)}|${ry.toFixed(2)}|${color}|${side}|${local}`; if (matCache.has(k)) return matCache.get(k);
-  const m = patchToon(new THREE.MeshToonMaterial({ map: T(name, rx, ry), color, gradientMap: gradient, side, emissive: name === 'rock' ? 0x050b1c : 0x000000 }), { rock: name === 'rock', local, relief: hTex[name] });
+  const m = patchToon(new THREE.MeshToonMaterial({ map: T(name, rx, ry), color, gradientMap: gradient, side, emissive: name === 'rock' ? 0x050b1c : 0x000000, ...(nTex[name] ? { normalMap: NT(name, rx, ry), normalScale: NSCALE } : {}) }), { rock: name === 'rock', local, relief: hTex[name] });
   if (name !== 'rock') m.userData.rep = [rx, ry];
   matCache.set(k, m); return m;
 }
@@ -194,7 +217,7 @@ function mesh(geo, mat, x = 0, y = 0, z = 0, o = {}) {
 const glowSprite = (c0, size, op, x, y, z, parent = scene) => { const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: radial(c0), blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, opacity: op })); s.scale.setScalar(size); s.position.set(x, y, z); parent.add(s); return s; };
 const faceted = g => { const n = g.toNonIndexed(); n.computeVertexNormals(); return n; };
 // ---- trim kit: copings, caps, plinths, nosings, string courses. Dressed stone, world-space UVs (never stretched), one material = one batch ----
-const trimM = patchToon(new THREE.MeshToonMaterial({ map: T('wall', 1, 1), gradientMap: gradient }), { soft: true });
+const trimM = patchToon(new THREE.MeshToonMaterial({ map: T('wall', 1, 1), gradientMap: gradient, normalMap: NT('wall', 1, 1), normalScale: new THREE.Vector2(0.6, 0.6) }), { soft: true });
 const wallM = M('wall', 1, 1);
 // ---- weathered stone: a box with a worn (rounded) edge, a gently wandering silhouette and the odd chipped bite.
 //      Built face by face on a tensor grid that is dense near every edge, so the damage has something to bend. ----
@@ -497,7 +520,26 @@ const ivyMat = (() => {
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
   return new THREE.MeshToonMaterial({ map: t, gradientMap: gradient, transparent: true, alphaTest: 0.35, side: THREE.DoubleSide });
 })();
-const ivy = (x, y, z, ry, w, h, parent = scene) => { const m = mesh(new THREE.PlaneGeometry(w, h), ivyMat, x, y, z, { cast: false, parent }); m.rotation.y = ry; return m; };
+// ivy as foliage with depth, not a decal: three bulged, noise-warped sheets stacked off the wall (back darker, front lit), each sampling a different window of the leaf texture,
+// tucked in at the top so it grows out from under the coping instead of ending in a straight edge. Unit-sized: scale x/y to fit.
+const ivyGeo = (() => {
+  const NX = 9, NY = 13, pos = [], uv = [], col = [], idx = [], LAYERS = [[0.04, 0.55, 0.0, 1.0, 0.0, 1.0], [0.15, 0.78, 0.15, 0.7, 0.12, 0.7], [0.27, 1.0, 1.0, 0.8, 0.1, 0.85]];   // z0, tint, u0 (neg = mirror), uw, v0, vw
+  LAYERS.forEach(([z0, tint, u0, uw, v0, vw], L) => {
+    const base = pos.length / 3;
+    for (let j = 0; j <= NY; j++) for (let i = 0; i <= NX; i++) {
+      const u = i / NX, v = j / NY, n = vnoise(u * 3.1 + L * 7, v * 3.1, L * 3.3), n2 = vnoise(u * 9 + L * 2, v * 9, 5.5);
+      const tuck = Math.min(1, (1 - v) / 0.1), sag = (n2 - 0.5) * 0.09;
+      pos.push((u - 0.5) + (n - 0.5) * 0.05, (v - 0.5) + sag, (z0 + 0.14 * n + 0.05 * n2) * tuck);
+      const uu = u0 === 1 ? 1 - (0.1 + u * 0.85) : u0 + u * uw;
+      uv.push(Math.min(1, Math.max(0, uu)), Math.min(1, Math.max(0, v0 + v * vw))); col.push(tint, tint, tint);
+    }
+    for (let j = 0; j < NY; j++) for (let i = 0; i < NX; i++) { const a = base + j * (NX + 1) + i, b = a + 1, c = a + NX + 1, d = c + 1; idx.push(a, c, b, b, c, d); }
+  });
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); g.setIndex(idx); g.computeVertexNormals();
+  return g;
+})();
+ivyMat.vertexColors = true;
+const ivy = (x, y, z, ry, w, h, parent = scene) => { const m = mesh(ivyGeo, ivyMat, x, y, z, { cast: false, parent }); m.rotation.y = ry; m.scale.set(w, h, 1); return m; };
 function pillar(x, z, y0, h, glow = true, withIvy = false) {
   const g = new THREE.Group(); g.position.set(x, y0, z); scene.add(g);
   wbox(3.6, 1.1, 3.6, 0, 0.55, 0, g, wallM, 5); rubble(0, 0, 0, 2.5, 5, g);
@@ -937,9 +979,9 @@ function tufts(list, parent = scene) {   // list of [x, y, z, size]
     add(sx * 15.07, DT, -48 - rnd() * 10, sx * Math.PI / 2, 5, 5 + rnd() * 4); add(sx * (8 + rnd() * 5), DT, -40.93, 0, 4.6, 5 + rnd() * 3);                                                  // dais
     for (const [bx, bz] of [[-26, -22], [26, -24]]) { add(bx - 6 + rnd() * 3, 0.03, bz + sx * 3.57, sx > 0 ? 0 : Math.PI, 4, 3 + rnd() * 2.5); add(bx + 4 + rnd() * 4, 0.03, bz + sx * 3.57, sx > 0 ? 0 : Math.PI, 3.6, 3 + rnd() * 2); }   // side bridges
   }
-  const ivyCut = ivyMat.clone(); ivyCut.transparent = false; ivyCut.alphaTest = 0.5;
-  const im = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1), ivyCut, V.length), d = new THREE.Object3D();
-  V.forEach(([x, yTop, z, ry, w, h], i) => { d.position.set(x, yTop + 0.35 - h / 2, z); d.rotation.set(0, ry, 0); d.scale.set(w, h, 1); d.updateMatrix(); im.setMatrixAt(i, d.matrix); });
+  const ivyCut = ivyMat.clone(); ivyCut.transparent = false; ivyCut.alphaTest = 0.5; ivyCut.vertexColors = true;
+  const im = new THREE.InstancedMesh(ivyGeo, ivyCut, V.length), d = new THREE.Object3D();
+  V.forEach(([x, yTop, z, ry, w, h], i) => { d.position.set(x, yTop - 0.12 - h / 2, z); d.rotation.set(0, ry, 0); d.scale.set(w, h, 1); d.updateMatrix(); im.setMatrixAt(i, d.matrix); });
   im.castShadow = false; im.receiveShadow = true; im.userData.noG = true; scene.add(im);
 }
 
@@ -1220,5 +1262,5 @@ window.dungeon = {
     renderer.setPixelRatio(Math.min(devicePixelRatio, 2)); renderer.setSize(innerWidth, innerHeight); composer.setPixelRatio(Math.min(devicePixelRatio, 2)); composer.setSize(innerWidth, innerHeight); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
     return name;
   },
-  wait, player, cam, scene, renderer, groundY, relief: RELIEF, moon, boomState: () => ({ camLift, boom, pos: camera.position.toArray().map(v => +v.toFixed(2)) }),
+  wait, player, cam, scene, renderer, groundY, relief: RELIEF, nscale: v => NSCALE.set(v, v), moon, boomState: () => ({ camLift, boom, pos: camera.position.toArray().map(v => +v.toFixed(2)) }),
 };
