@@ -349,11 +349,12 @@ const rays = (() => {
     uniforms: { t: TIME, col: { value: new THREE.Color(0.42, 0.78, 1.0) }, k: { value: 0.2 } },
     vertexShader: `attribute vec3 aBot; attribute vec4 aPrm; attribute float aSeed; varying vec2 vQ; varying float vSeed; varying float vAx;
       void main(){ vec3 p = mix(position, aBot, aPrm.y); vec3 ax = normalize(aBot - position); vec3 tc = normalize(cameraPosition - p);
-        p += normalize(cross(ax, tc)) * aPrm.x * mix(aPrm.z, aPrm.w, aPrm.y);
+        vec3 sd = cross(ax, tc); sd = length(sd) > 1e-4 ? normalize(sd) : vec3(1.0, 0.0, 0.0);
+        p += sd * aPrm.x * mix(aPrm.z, aPrm.w, aPrm.y);
         vQ = aPrm.xy; vSeed = aSeed; vAx = abs(dot(ax, tc)); gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0); }`,
     fragmentShader: `uniform float t, k; uniform vec3 col; varying vec2 vQ; varying float vSeed; varying float vAx;
       void main(){ float x = 1.0 - abs(vQ.x); float a = x * x * (3.0 - 2.0 * x);
-        a *= smoothstep(0.0, 0.04, vQ.y) * pow(1.0 - vQ.y, 1.3);
+        a *= smoothstep(0.0, 0.04, vQ.y) * pow(max(1.0 - vQ.y, 0.0), 1.3);
         a *= 0.6 + 0.4 * sin(t * 0.35 + vSeed * 6.0);
         a *= 1.0 - smoothstep(0.8, 0.98, vAx);
         gl_FragColor = vec4(col, a * k); }`
