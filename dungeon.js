@@ -16,7 +16,7 @@ THREE.ShaderChunk.fog_fragment = `#ifdef USE_FOG
   float fogFactor = 1.0 - exp( - fogDensity * fogDensity * vFogDepth * vFogDepth );
   float mistH = smoothstep( 5.0, -15.0, vFogY );
   float mistF = mistH * ( 1.0 - exp( - vFogDepth * 0.013 ) ) * 0.5;
-  vec3 fogC = mix( fogColor, vec3( 0.09, 0.27, 0.52 ), mistH * 0.75 );
+  vec3 fogC = mix( fogColor, vec3( 0.05, 0.17, 0.36 ), mistH * 0.75 );
   gl_FragColor.rgb = mix( gl_FragColor.rgb, fogC, clamp( fogFactor + mistF, 0.0, 1.0 ) );
 #endif`;
 const NOISE_GLSL = `
@@ -38,9 +38,9 @@ renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 0.95;
 document.body.appendChild(renderer.domElement);
 const scene = new THREE.Scene();
-const FOG = 0x17315f;
+const FOG = 0x0b1a3a;
 scene.background = new THREE.Color(FOG);
-scene.fog = new THREE.FogExp2(FOG, 0.0056);
+scene.fog = new THREE.FogExp2(FOG, 0.0082);
 const camera = new THREE.PerspectiveCamera(58, innerWidth / innerHeight, 0.1, 400);
 const aniso = renderer.capabilities.getMaxAnisotropy();
 
@@ -576,12 +576,12 @@ const crystalMaterial = glow => new THREE.ShaderMaterial({
       float facet = dot(N, normalize(vec3(-0.35, 0.8, 0.45))) * 0.5 + 0.5;
       float band = floor(facet * 3.0 + 0.5) / 3.0;
       float pulse = 1.0 + 0.16 * sin(t * 1.6 + vWP.x * 0.7 + vWP.z * 0.5);
-      vec3 c = mix(vec3(0.01, 0.16, 0.42), vec3(0.06, 0.48, 0.85), band);       // self-lit facets (HDR, so bloom picks them up)
-      c = mix(c, vec3(0.2, 0.85, 1.25), pow(ndv, 2.0) * 0.45);                    // inner core: bright where you look straight in
+      vec3 c = mix(vec3(0.01, 0.13, 0.36), vec3(0.05, 0.38, 0.72), band);       // self-lit facets (HDR, so bloom picks them up)
+      c = mix(c, vec3(0.15, 0.62, 0.95), pow(ndv, 2.0) * 0.4);                    // inner core: bright where you look straight in
       c *= 0.8 + 0.5 * smoothstep(0.0, 1.0, vK);
-      c += vec3(0.25, 0.8, 1.0) * smoothstep(0.62, 1.0, vK) * 0.5;                // hot tip
-      c += vec3(0.2, 0.65, 0.9) * fr * 0.7;                                       // rim
-      c *= mix(1.0, glow, 0.35) * pulse;
+      c += vec3(0.15, 0.5, 0.7) * smoothstep(0.62, 1.0, vK) * 0.4;                // hot tip
+      c += vec3(0.12, 0.45, 0.65) * fr * 0.6;                                       // rim
+      c *= mix(1.0, glow, 0.2) * pulse;
       gl_FragColor = vec4(c, 1.0);
       #include <fog_fragment>
     }`
@@ -595,7 +595,7 @@ function crystalCluster(x, y, z, s = 1, n = 6, big = false, parent = scene) {
     const m = mesh(faceted(new THREE.LatheGeometry(pts, 6)), crystalMat, (rnd() - 0.5) * 2 * s, -0.2, (rnd() - 0.5) * 2 * s, { parent: g, cast: false });
     m.rotation.set((rnd() - 0.5) * 0.8, rnd() * 3, (rnd() - 0.5) * 0.8);
   }
-  glowSprite('rgba(80,235,255,.9)', 11 * s, 0.5, 0, 1.8 * s, 0, g);
+  glowSprite('rgba(80,235,255,.8)', 8.5 * s, 0.22, 0, 1.8 * s, 0, g);
   if (big) { const l = new THREE.PointLight(0x3fe0ff, 36, 30, 1.7); l.position.set(0, 3, 0); g.add(l); }
   return g;
 }
@@ -1048,7 +1048,7 @@ const inkPass = new ShaderPass({
 });
 inkPass.uniforms.tNormal.value = nTarget.texture; inkPass.uniforms.tDepth.value = nTarget.depthTexture;   // ShaderPass clones uniforms and drops RT textures: reassign
 composer.addPass(inkPass);
-composer.addPass(new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.5, 0.85, 0.72));
+composer.addPass(new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.34, 0.8, 0.8));
 composer.addPass(new OutputPass());
 const gradePass = new ShaderPass({   // lens + grade: chromatic fringe, unsharp mask, saturation / contrast, split toning, vignette, film grain
   uniforms: { tDiffuse: { value: null }, res: { value: new THREE.Vector2(1, 1) }, time: { value: 0 }, ca: { value: 1.0 }, sharp: { value: 0.35 }, grain: { value: 0.035 }, vig: { value: 1.0 } },
@@ -1064,9 +1064,9 @@ const gradePass = new ShaderPass({   // lens + grade: chromatic fringe, unsharp 
       c += clamp(c - bl, -.12, .12) * sharp * 2.0;
       c = max(c, vec3(0.));
       float l = dot(c, vec3(.299,.587,.114));
-      c = mix(vec3(l), c, 1.18); c = (c - .5) * 1.06 + .5;
+      c = mix(vec3(l), c, 1.14); c = (c - .42) * 1.28 + .42; c = mix(c, c * c * (3.0 - 2.0 * clamp(c, 0., 1.)), .35);
       c *= mix(vec3(.94,.98,1.06), vec3(1.06,1.0,.93), smoothstep(.22,.8,l));
-      float v = smoothstep(.95,.3,length(q * vec2(1.15,1.))); c *= mix(1.0 - .38 * vig, 1., v);
+      float v = smoothstep(.95,.3,length(q * vec2(1.15,1.))); c *= mix(1.0 - .5 * vig, 1., v);
       c += (h21(vUv * res + fract(time * 7.13) * 91.7) - .5) * grain * (1.0 - .5 * l);        // fine grain, strongest in the shadows
       gl_FragColor = vec4(max(c, vec3(0.)),1.); }`
 });
